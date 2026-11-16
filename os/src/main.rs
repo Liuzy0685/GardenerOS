@@ -1,70 +1,48 @@
 #![no_std]
 #![no_main]
+#[macro_use]
 
-use core::arch::asm;
-use core::fmt::{self, Write};
-use core::panic::PanicInfo;
+mod console;
+mod lang_items;
+mod sbi;
 
-const SYSCALL_WRITE: usize = 64;
-const SYSCALL_EXIT: usize = 93;
+use core::arch::global_asm;
 
-fn syscall(id: usize, args: [usize; 3]) -> isize {
-    let result: isize;
-    unsafe {
-        asm!(
-            "ecall",
-            inlateout("a0") args[0] => result,
-            in("a1") args[1],
-            in("a2") args[2],
-            in("a7") id,
-        );
+global_asm!(include_str!("entry.asm"));
+fn clear_bss() {
+    extern "C" {
+        fn sbss();
+        fn ebss();
     }
-    result
-}
-
-fn sys_write(fd: usize, buffer: &[u8]) -> isize {
-    syscall(
-        SYSCALL_WRITE,
-        [fd, buffer.as_ptr() as usize, buffer.len()],
-    )
-}
-
-fn sys_exit(code: usize) -> ! {
-    syscall(SYSCALL_EXIT, [code, 0, 0]);
-    loop {}
-}
-
-struct Stdout;
-
-impl Write for Stdout {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        if sys_write(1, text.as_bytes()) == text.len() as isize {
-            Ok(())
-        } else {
-            Err(fmt::Error)
-        }
-    }
-}
-
-fn print(args: fmt::Arguments<'_>) {
-    if Stdout.write_fmt(args).is_err() {
-        sys_exit(1);
-    }
-}
-
-macro_rules! println {
-    ($fmt:literal $(, $arg:expr)* $(,)?) => {
-        print(format_args!(concat!($fmt, "\n") $(, $arg)*))
-    };
+    let sbss_ptr = sbss as *const () as usize;
+    let ebss_ptr = ebss as *const () as usize;
+    (sbss_ptr..ebss_ptr).for_each(|a| unsafe { (a as *mut u8).write_volatile(0) });
 }
 
 #[no_mangle]
-extern "C" fn _start() -> ! {
+pub fn rust_main() -> ! {
+    extern "C" {
+        fn stext();
+        fn etext();
+        fn srodata();
+        fn erodata();
+        fn sdata();
+        fn edata();
+        fn sbss();
+        fn ebss();
+        fn boot_stack();
+        fn boot_stack_top();
+    }
+    clear_bss();
     println!("Hello, world!");
-    sys_exit(0);
-}
-
-#[panic_handler]
-fn panic(_info: &PanicInfo) -> ! {
-    loop {}
+    println!(".text [{:#x}, {:#x})", stext as *const () as usize, etext as *const () as usize);
+    println!(".rodata [{:#x}, {:#x})", srodata as *const () as usize, erodata as *const () as usize);
+    println!(".data [{:#x}, {:#x})", sdata as *const () as usize, edata as *const () as usize);
+    println!(
+        "boot_stack [{:#x}, {:#x})",
+        boot_stack as *const () as usize, boot_stack_top as *const () as usize
+    );
+    println!(".bss [{:#x}, {:#x})", sbss as *const () as usize, ebss as *const () as usize);
+    println!("Hello, world!");
+    panic!("Shutdown machine!");
 }
